@@ -1,5 +1,6 @@
 # Roadmap
 - [ ] Fix rental extensions: record due amounts, detect an already-extended period before saving, and prevent duplicate months from increasing duration or device counts; add tests and verify the extension flow.
+- [ ] After the rental fix, inspect and address the reported button-handler TypeScript mismatch if it belongs to this project.
 - [x] Apply uploaded dashboard/header styling, separate outstanding and rental values, and sold-device price/location displays; verified phone/desktop, notes saving, informational top lines and sale details; 20 tests passed.
 
 - [x] Enable notes in sold-device editing; verified saved notes, contact details and prices refresh immediately and survive reopening
