@@ -1,6 +1,7 @@
 # Roadmap
-- [ ] Fix rental extensions: record due amounts, detect an already-extended period before saving, and prevent duplicate months from increasing duration or device counts; add tests and verify the extension flow.
-- [ ] After the rental fix, inspect and address the reported button-handler TypeScript mismatch if it belongs to this project.
+- [x] Fix rental extensions: show next-period due and status, confirm repeat payments, avoid duplicate month entries, and verify with tests and the live form.
+- [x] Confirm the reported button-handler TypeScript mismatch is not in this project; `src/lib/utils.ts` only contains the class-name helper.
+- [x] Confirm the reported React.onSelect TypeScript error points to missing `src/pages/NotFound.tsx`, outside this app.
 - [x] Apply uploaded dashboard/header styling, separate outstanding and rental values, and sold-device price/location displays; verified phone/desktop, notes saving, informational top lines and sale details; 20 tests passed.
 
 - [x] Enable notes in sold-device editing; verified saved notes, contact details and prices refresh immediately and survive reopening
