@@ -13,7 +13,7 @@ type Payment = {
   periodFrom: string;
   periodDue: string;
 };
-type Rental = { id: string; startDate: string; monthly: number; monthlyHistory: HistoryEntry[] };
+type Rental = { id: string; startDate: string; monthly: number; monthlyHistory: HistoryEntry[]; equipmentId?: string; status?: string };
 type FormFields = Record<string, string>;
 type FormLike = { values: FormFields };
 type Cycle = { months: number };
@@ -30,6 +30,7 @@ type Runtime = {
   nextPeriodStatus?: (r: Rental, current: Cycle) => NextPeriodStatus | null;
   updateExtensionDue?: (form: DueForm, source: string) => void;
   recordPayment?: (event: { preventDefault: () => void; target: FormLike }, id: string) => void;
+  checkin?: (event: { preventDefault: () => void; target: FormLike }, id: string) => void;
   saveRentalPayment?: (event: { preventDefault: () => void; target: FormLike }, rentalId: string, paymentId: string) => void;
   deleteRentalPayment?: (rentalId: string, paymentId: string) => void;
 };
@@ -74,6 +75,8 @@ function harness(initialPayments: Payment[] = [], confirmValue = true, currentMo
   const rental: Rental = {
     id: 'r1',
     startDate,
+    equipmentId: 'e1',
+    status: 'active',
     monthly: 1000,
     monthlyHistory: [{ month: 1, amount: 1000 }],
   };
@@ -81,6 +84,7 @@ function harness(initialPayments: Payment[] = [], confirmValue = true, currentMo
   let saveCount = 0;
   let confirmationCount = 0;
   let openedRental = '';
+  const testEquipment = { status: 'rented' };
   const context = {
     state,
     FormData: class {
@@ -97,6 +101,10 @@ function harness(initialPayments: Payment[] = [], confirmValue = true, currentMo
       months: currentMonths,
     }),
     periodFor: (start: string, monthsElapsed: number) => testPeriodFor(start, monthsElapsed),
+    currentStatus: () => ({ due: 0 }),
+    cycleAt: () => ({ months: currentMonths }),
+    equipment: () => testEquipment,
+    rentalPaid: (r: Rental) => state.payments.filter(payment => payment.rentalId === r.id).reduce((sum, payment) => sum + Number(payment.amount || 0), 0),
     money: (amount: number) => `₹${amount}`,
     fmt: (value: string) => value || '-',
     confirm: () => {
@@ -127,6 +135,7 @@ function harness(initialPayments: Payment[] = [], confirmValue = true, currentMo
     functionSource(app, 'saveRentalPayment'),
     functionSource(app, 'deleteRentalPayment'),
     functionSource(app, 'recordPayment'),
+    functionSource(app, 'checkin'),
   ].join('\n');
   runInNewContext(extracted, context);
   const runtime = context as Runtime;
@@ -136,6 +145,10 @@ function harness(initialPayments: Payment[] = [], confirmValue = true, currentMo
     submit(values: FormFields) {
       const event = { preventDefault: () => undefined, target: { values } };
       runtime.recordPayment?.(event, 'r1');
+    },
+    checkIn(values: FormFields) {
+      const event = { preventDefault: () => undefined, target: { values } };
+      runtime.checkin?.(event, 'r1');
     },
     edit(paymentId: string, values: FormFields) {
       const event = { preventDefault: () => undefined, target: { values } };
@@ -265,6 +278,17 @@ describe('rental extension periods and balances', () => {
     expect(app.state.payments[0]).toEqual(checkout);
     expect(app.state.payments[1]).toEqual(futurePayment);
     expect(app.state.payments[2]?.amount).toBe(4000);
+  });
+
+  it('records a check-in payment against the earliest unpaid cycle instead of a later saved period', () => {
+    const { app } = skippedPeriodScenario();
+    app.checkIn({ date: '2026-12-01', amount: '4000', method: 'Cash', condition: 'Excellent', notes: '' });
+
+    expect(app.state.payments[2]).toMatchObject({
+      amount: 4000,
+      periodFrom: '2026-11-27',
+      periodDue: '2026-12-26',
+    });
   });
 
   it('shows the remaining next-period balance and switches to paid when it is covered', () => {

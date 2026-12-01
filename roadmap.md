@@ -1,5 +1,5 @@
 # Roadmap
-- [x] Correct rental extension period selection so unpaid current periods are billed before later periods; verify saved amounts match entered amounts.
+- [x] Correct rental extension and check-in period selection so unpaid periods are billed before later periods; verify saved amounts match entered amounts.
 - [x] Update rental details with rent received by month, rent-only totals, current-month value/due, and chronological payment history; remove next-period summary lines.
 - [x] Add period-by-period rental payment history with edit/delete controls; verify balances, saved rates, cancellation and repeat payments.
 - [x] Fix rental extensions: show next-period due and status, confirm repeat payments, avoid duplicate month entries, and verify with tests and the live form.
