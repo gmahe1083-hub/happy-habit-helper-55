@@ -18,9 +18,12 @@ type FormFields = Record<string, string>;
 type FormLike = { values: FormFields };
 type Cycle = { months: number };
 type ReceivedPeriod = { from: string; due: string; amount: number };
+type PaymentTarget = { cycle: { from: string; due: string; months: number }; month: number; isCurrent: boolean; due: number };
 type NextPeriodStatus = { balance: number; label: string; cls: string };
 type Runtime = {
   monthlyForCycle?: (r: Rental, month: number) => number;
+  rentalPaymentTarget?: (r: Rental) => PaymentTarget;
+  cycleAmount?: (r: Rental, cycle: Cycle & { from: string; due: string }) => number;
   rentalMonthForPeriod?: (r: Rental, from: string, due: string) => number | null;
   rentalPaymentsForHistory?: (r: Rental) => Payment[];
   rentalReceivedByMonth?: (r: Rental) => ReceivedPeriod[];
@@ -50,11 +53,27 @@ function functionSource(source: string, name: string) {
   return source.slice(start, end);
 }
 
-function harness(initialPayments: Payment[] = [], confirmValue = true, currentMonths = 1) {
+function testPeriodFor(start: string, monthsElapsed: number) {
+  const addMonth = (offset: number) => {
+    const date = new Date(`${start}T00:00:00Z`);
+    const day = date.getUTCDate();
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() + offset);
+    const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+    date.setUTCDate(Math.min(day, lastDay));
+    return date.toISOString().slice(0, 10);
+  };
+  const from = addMonth(monthsElapsed);
+  const dueDate = new Date(`${addMonth(monthsElapsed + 1)}T00:00:00Z`);
+  dueDate.setUTCDate(dueDate.getUTCDate() - 1);
+  return { from, due: dueDate.toISOString().slice(0, 10) };
+}
+
+function harness(initialPayments: Payment[] = [], confirmValue = true, currentMonths = 1, startDate = '2026-10-01') {
   const app = rentalApp();
   const rental: Rental = {
     id: 'r1',
-    startDate: '2026-10-01',
+    startDate,
     monthly: 1000,
     monthlyHistory: [{ month: 1, amount: 1000 }],
   };
@@ -73,15 +92,11 @@ function harness(initialPayments: Payment[] = [], confirmValue = true, currentMo
         return this.values[name] ?? null;
       }
     },
-    currentCycle: () => ({
-      from: currentMonths === 1 ? '2026-10-01' : '2026-11-01',
-      due: currentMonths === 1 ? '2026-10-31' : '2026-11-30',
+    currentCycle: (r: Rental) => ({
+      ...testPeriodFor(r.startDate, currentMonths - 1),
       months: currentMonths,
     }),
-    periodFor: (_start: string, month: number) => ({
-      from: month === 1 ? '2026-11-01' : '2026-10-01',
-      due: month === 1 ? '2026-11-30' : '2026-10-31',
-    }),
+    periodFor: (start: string, monthsElapsed: number) => testPeriodFor(start, monthsElapsed),
     money: (amount: number) => `₹${amount}`,
     fmt: (value: string) => value || '-',
     confirm: () => {
@@ -100,6 +115,8 @@ function harness(initialPayments: Payment[] = [], confirmValue = true, currentMo
   };
   const extracted = [
     functionSource(app, 'monthlyForCycle'),
+    functionSource(app, 'cycleAmount'),
+    functionSource(app, 'rentalPaymentTarget'),
     functionSource(app, 'rentalMonthForPeriod'),
     functionSource(app, 'paymentRentalAmount'),
     functionSource(app, 'rentalPaymentsForHistory'),
@@ -150,6 +167,41 @@ const freshPayment = (amount: number, rentalAmount: number): Payment => ({
   periodDue: '2026-11-30',
 });
 
+const checkoutPayment = (start = '2026-10-01', amount = 1000, rentalAmount = 1000): Payment => {
+  const period = testPeriodFor(start, 0);
+  return {
+    id: 'checkout',
+    rentalId: 'r1',
+    date: start,
+    amount,
+    rentalAmount,
+    method: 'Cash',
+    periodFrom: period.from,
+    periodDue: period.due,
+  };
+};
+
+function skippedPeriodScenario() {
+  const checkout = checkoutPayment('2026-10-27', 8000, 4000);
+  const futurePayment: Payment = {
+    id: 'future',
+    rentalId: 'r1',
+    date: '2026-12-01',
+    amount: 8000,
+    rentalAmount: 4000,
+    method: 'Cash',
+    periodFrom: '2026-12-27',
+    periodDue: '2027-01-26',
+  };
+  const app = harness([checkout, futurePayment], true, 2, '2026-10-27');
+  const rental = app.state.rentals[0];
+  if (!rental) throw new Error('Expected the test rental');
+  rental.monthly = 4000;
+  rental.monthlyHistory[0] = { month: 1, amount: 4000 };
+  rental.monthlyHistory.push({ month: 3, amount: 4000 });
+  return { app, checkout, futurePayment };
+}
+
 const paymentForm = (amount: number, due: number): FormFields => ({
   date: '2026-11-01',
   nextMonthly: '1000',
@@ -160,12 +212,12 @@ const paymentForm = (amount: number, due: number): FormFields => ({
 
 describe('rental extension periods and balances', () => {
   it('records a partial next-period payment with the matching due balance', () => {
-    const app = harness();
+    const app = harness([checkoutPayment()]);
     app.submit(paymentForm(700, 300));
 
-    expect(app.state.payments).toHaveLength(1);
-    expect(app.state.payments[0]?.periodFrom).toBe('2026-11-01');
-    expect(app.state.payments[0]?.amount).toBe(700);
+    expect(app.state.payments).toHaveLength(2);
+    expect(app.state.payments[1]?.periodFrom).toBe('2026-11-01');
+    expect(app.state.payments[1]?.amount).toBe(700);
     expect(app.state.rentals[0]?.monthlyHistory).toEqual([
       { month: 1, amount: 1000 },
       { month: 2, amount: 1000 },
@@ -173,31 +225,50 @@ describe('rental extension periods and balances', () => {
   });
 
   it('asks before another entry for a period and leaves data unchanged when cancelled', () => {
-    const app = harness([freshPayment(400, 400)], false);
+    const app = harness([checkoutPayment(), freshPayment(400, 400)], false, 2);
     app.state.rentals[0]?.monthlyHistory.push({ month: 2, amount: 1000 });
     app.submit(paymentForm(300, 300));
 
     expect(app.confirmationCount).toBe(1);
     expect(app.saveCount).toBe(0);
-    expect(app.state.payments).toHaveLength(1);
+    expect(app.state.payments).toHaveLength(2);
     expect(app.state.rentals[0]?.monthlyHistory).toHaveLength(2);
   });
 
   it('allows a confirmed additional payment without adding another rental month', () => {
-    const app = harness([freshPayment(400, 400)]);
+    const app = harness([checkoutPayment(), freshPayment(400, 400)], true, 2);
     app.state.rentals[0]?.monthlyHistory.push({ month: 2, amount: 1000 });
     app.submit(paymentForm(300, 300));
 
     expect(app.confirmationCount).toBe(1);
-    expect(app.state.payments).toHaveLength(2);
+    expect(app.state.payments).toHaveLength(3);
     expect(app.state.rentals[0]?.monthlyHistory).toHaveLength(2);
     expect(app.state.rentals[0]?.monthlyHistory.filter(entry => entry.month === 2)).toHaveLength(1);
     expect(app.state.rentals).toHaveLength(1);
-    expect(app.state.payments[1]?.rentalAmount).toBe(300);
+    expect(app.state.payments[2]?.rentalAmount).toBe(300);
+  });
+
+  it('records the unpaid November 27–December 26 period before an existing December 27–January 26 payment', () => {
+    const { app } = skippedPeriodScenario();
+    app.submit({ date: '2026-12-01', nextMonthly: '4000', amount: '4000', due: '0', method: 'Cash' });
+
+    expect(app.state.payments[2]).toMatchObject({
+      periodFrom: '2026-11-27',
+      periodDue: '2026-12-26',
+    });
+  });
+
+  it('keeps the entered ₹4,000 receipt unchanged and preserves the existing ₹8,000 later payment', () => {
+    const { app, checkout, futurePayment } = skippedPeriodScenario();
+    app.submit({ date: '2026-12-01', nextMonthly: '4000', amount: '4000', due: '0', method: 'Cash' });
+
+    expect(app.state.payments[0]).toEqual(checkout);
+    expect(app.state.payments[1]).toEqual(futurePayment);
+    expect(app.state.payments[2]?.amount).toBe(4000);
   });
 
   it('shows the remaining next-period balance and switches to paid when it is covered', () => {
-    const app = harness();
+    const app = harness([checkoutPayment()]);
     app.submit(paymentForm(700, 300));
     expect(app.runtime.nextPeriodStatus?.(app.state.rentals[0] as Rental, { months: 1 })).toMatchObject({
       balance: 300,
@@ -225,7 +296,7 @@ describe('rental extension periods and balances', () => {
     const app = harness();
 
     expect(app.runtime.rentalMonthForPeriod?.(app.state.rentals[0] as Rental, '2026-11-01', '2026-11-30')).toBe(2);
-    expect(app.runtime.rentalMonthForPeriod?.(app.state.rentals[0] as Rental, '2026-12-01', '2026-12-31')).toBeNull();
+    expect(app.runtime.rentalMonthForPeriod?.(app.state.rentals[0] as Rental, '2026-12-01', '2026-12-31')).toBe(3);
   });
 
   it('shows rent received by month and keeps the original rental period first in history', () => {
