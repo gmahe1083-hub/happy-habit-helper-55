@@ -20,9 +20,12 @@ type Cycle = { months: number };
 type NextPeriodStatus = { balance: number; label: string; cls: string };
 type Runtime = {
   monthlyForCycle?: (r: Rental, month: number) => number;
+  rentalMonthForPeriod?: (r: Rental, from: string, due: string) => number | null;
   nextPeriodStatus?: (r: Rental, current: Cycle) => NextPeriodStatus | null;
   updateExtensionDue?: (form: DueForm, source: string) => void;
   recordPayment?: (event: { preventDefault: () => void; target: FormLike }, id: string) => void;
+  saveRentalPayment?: (event: { preventDefault: () => void; target: FormLike }, rentalId: string, paymentId: string) => void;
+  deleteRentalPayment?: (rentalId: string, paymentId: string) => void;
 };
 type DueForm = {
   dataset: { existingPaid: string };
@@ -44,7 +47,7 @@ function functionSource(source: string, name: string) {
   return source.slice(start, end);
 }
 
-function harness(initialPayments: Payment[] = [], confirmValue = true) {
+function harness(initialPayments: Payment[] = [], confirmValue = true, currentMonths = 1) {
   const app = rentalApp();
   const rental: Rental = {
     id: 'r1',
@@ -55,6 +58,7 @@ function harness(initialPayments: Payment[] = [], confirmValue = true) {
   const state = { rentals: [rental], payments: initialPayments };
   let saveCount = 0;
   let confirmationCount = 0;
+  let openedRental = '';
   const context = {
     state,
     FormData: class {
@@ -66,12 +70,17 @@ function harness(initialPayments: Payment[] = [], confirmValue = true) {
         return this.values[name] ?? null;
       }
     },
-    currentCycle: () => ({ from: '2026-10-01', due: '2026-10-31', months: 1 }),
+    currentCycle: () => ({
+      from: currentMonths === 1 ? '2026-10-01' : '2026-11-01',
+      due: currentMonths === 1 ? '2026-10-31' : '2026-11-30',
+      months: currentMonths,
+    }),
     periodFor: (_start: string, month: number) => ({
       from: month === 1 ? '2026-11-01' : '2026-10-01',
       due: month === 1 ? '2026-11-30' : '2026-10-31',
     }),
     money: (amount: number) => `₹${amount}`,
+    fmt: (value: string) => value || '-',
     confirm: () => {
       confirmationCount += 1;
       return confirmValue;
@@ -82,12 +91,19 @@ function harness(initialPayments: Payment[] = [], confirmValue = true) {
     },
     closeModal: () => undefined,
     render: () => undefined,
+    openRental: (id: string) => {
+      openedRental = id;
+    },
   };
   const extracted = [
     functionSource(app, 'monthlyForCycle'),
+    functionSource(app, 'rentalMonthForPeriod'),
+    functionSource(app, 'paymentRentalAmount'),
     functionSource(app, 'rentalPaidForCycle'),
     functionSource(app, 'nextPeriodStatus'),
     functionSource(app, 'updateExtensionDue'),
+    functionSource(app, 'saveRentalPayment'),
+    functionSource(app, 'deleteRentalPayment'),
     functionSource(app, 'recordPayment'),
   ].join('\n');
   runInNewContext(extracted, context);
@@ -99,11 +115,21 @@ function harness(initialPayments: Payment[] = [], confirmValue = true) {
       const event = { preventDefault: () => undefined, target: { values } };
       runtime.recordPayment?.(event, 'r1');
     },
+    edit(paymentId: string, values: FormFields) {
+      const event = { preventDefault: () => undefined, target: { values } };
+      runtime.saveRentalPayment?.(event, 'r1', paymentId);
+    },
+    remove(paymentId: string) {
+      runtime.deleteRentalPayment?.('r1', paymentId);
+    },
     get saveCount() {
       return saveCount;
     },
     get confirmationCount() {
       return confirmationCount;
+    },
+    get openedRental() {
+      return openedRental;
     },
   };
 }
@@ -190,6 +216,13 @@ describe('rental extension periods and balances', () => {
     expect(app.runtime.monthlyForCycle?.(app.state.rentals[0] as Rental, 2)).toBe(1000);
   });
 
+  it('maps a saved payment period to its rental month', () => {
+    const app = harness();
+
+    expect(app.runtime.rentalMonthForPeriod?.(app.state.rentals[0] as Rental, '2026-11-01', '2026-11-30')).toBe(2);
+    expect(app.runtime.rentalMonthForPeriod?.(app.state.rentals[0] as Rental, '2026-12-01', '2026-12-31')).toBeNull();
+  });
+
   it('lets the due entry calculate the remaining amount received', () => {
     const app = harness();
     const fields: Record<string, { value: string }> = {
@@ -208,5 +241,119 @@ describe('rental extension periods and balances', () => {
 
     expect(fields['amount']?.value).toBe('0');
     expect(fields['due']?.value).toBe('600');
+  });
+
+  it('updates a saved period payment and its monthly rate while recalculating the balance', () => {
+    const app = harness([freshPayment(400, 400)]);
+    app.edit('p1', {
+      date: '2026-11-02',
+      nextMonthly: '1200',
+      amount: '700',
+      due: '500',
+      method: 'Online',
+    });
+
+    expect(app.state.payments[0]).toMatchObject({
+      date: '2026-11-02',
+      amount: 700,
+      rentalAmount: 700,
+      method: 'Online',
+    });
+    expect(app.state.rentals[0]?.monthly).toBe(1200);
+    expect(app.state.rentals[0]?.monthlyHistory).toEqual([
+      { month: 1, amount: 1000 },
+      { month: 2, amount: 1200 },
+    ]);
+    expect(app.runtime.nextPeriodStatus?.(app.state.rentals[0] as Rental, { months: 1 })).toMatchObject({
+      balance: 500,
+      label: 'DUE',
+    });
+    expect(app.saveCount).toBe(1);
+    expect(app.openedRental).toBe('r1');
+  });
+
+  it('does not save an edited payment when the entered due is incorrect', () => {
+    const app = harness([freshPayment(400, 400)]);
+    app.edit('p1', paymentForm(700, 299));
+
+    expect(app.state.payments[0]?.amount).toBe(400);
+    expect(app.state.rentals[0]?.monthlyHistory).toEqual([{ month: 1, amount: 1000 }]);
+    expect(app.saveCount).toBe(0);
+  });
+
+  it('keeps other payments in the same period when editing one entry', () => {
+    const second = { ...freshPayment(200, 200), id: 'p2' };
+    const app = harness([freshPayment(400, 400), second]);
+    app.edit('p1', paymentForm(500, 300));
+
+    expect(app.state.payments[0]?.amount).toBe(500);
+    expect(app.runtime.nextPeriodStatus?.(app.state.rentals[0] as Rental, { months: 1 })).toMatchObject({
+      balance: 300,
+      label: 'DUE',
+    });
+  });
+
+  it('removes the saved extension rate when deleting the only payment for a period', () => {
+    const app = harness([freshPayment(500, 500)]);
+    const rental = app.state.rentals[0];
+    if (!rental) throw new Error('Expected the test rental');
+    rental.monthly = 1200;
+    rental.monthlyHistory.push({ month: 2, amount: 1200 });
+
+    app.remove('p1');
+
+    expect(app.state.payments).toHaveLength(0);
+    expect(rental.monthly).toBe(1000);
+    expect(rental.monthlyHistory).toEqual([{ month: 1, amount: 1000 }]);
+    expect(app.runtime.nextPeriodStatus?.(rental, { months: 1 })).toBeNull();
+    expect(app.saveCount).toBe(1);
+    expect(app.openedRental).toBe('r1');
+  });
+
+  it('preserves the period rate and remaining balance when another payment remains', () => {
+    const second = { ...freshPayment(300, 300), id: 'p2' };
+    const app = harness([freshPayment(400, 400), second]);
+    const rental = app.state.rentals[0];
+    if (!rental) throw new Error('Expected the test rental');
+    rental.monthlyHistory.push({ month: 2, amount: 1000 });
+
+    app.remove('p1');
+
+    expect(app.state.payments).toEqual([second]);
+    expect(rental.monthlyHistory).toHaveLength(2);
+    expect(app.runtime.nextPeriodStatus?.(rental, { months: 1 })).toMatchObject({
+      balance: 700,
+      label: 'DUE',
+    });
+  });
+
+  it('keeps the active month rate when deleting its payment', () => {
+    const app = harness([freshPayment(400, 400)], true, 2);
+    const rental = app.state.rentals[0];
+    if (!rental) throw new Error('Expected the test rental');
+    rental.monthly = 1200;
+    rental.monthlyHistory.push({ month: 2, amount: 1200 });
+
+    app.remove('p1');
+
+    expect(app.state.payments).toHaveLength(0);
+    expect(rental.monthly).toBe(1200);
+    expect(rental.monthlyHistory).toEqual([{ month: 1, amount: 1000 }]);
+    expect(app.runtime.monthlyForCycle?.(rental, 2)).toBe(1200);
+  });
+
+  it('leaves payment and extension data unchanged when deletion is cancelled', () => {
+    const app = harness([freshPayment(500, 500)], false);
+    const rental = app.state.rentals[0];
+    if (!rental) throw new Error('Expected the test rental');
+    rental.monthlyHistory.push({ month: 2, amount: 1000 });
+    const historyBefore = [...rental.monthlyHistory];
+
+    app.remove('p1');
+
+    expect(app.confirmationCount).toBe(1);
+    expect(app.saveCount).toBe(0);
+    expect(app.state.payments).toHaveLength(1);
+    expect(rental.monthlyHistory).toEqual(historyBefore);
   });
 });

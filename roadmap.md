@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Add period-by-period rental payment history with edit/delete controls; verify balances, saved rates, cancellation and repeat payments.
 - [x] Fix rental extensions: show next-period due and status, confirm repeat payments, avoid duplicate month entries, and verify with tests and the live form.
 - [x] Confirm the reported button-handler TypeScript mismatch is not in this project; `src/lib/utils.ts` only contains the class-name helper.
 - [x] Confirm the reported React.onSelect TypeScript error points to missing `src/pages/NotFound.tsx`, outside this app.
