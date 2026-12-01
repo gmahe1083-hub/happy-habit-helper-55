@@ -17,10 +17,13 @@ type Rental = { id: string; startDate: string; monthly: number; monthlyHistory: 
 type FormFields = Record<string, string>;
 type FormLike = { values: FormFields };
 type Cycle = { months: number };
+type ReceivedPeriod = { from: string; due: string; amount: number };
 type NextPeriodStatus = { balance: number; label: string; cls: string };
 type Runtime = {
   monthlyForCycle?: (r: Rental, month: number) => number;
   rentalMonthForPeriod?: (r: Rental, from: string, due: string) => number | null;
+  rentalPaymentsForHistory?: (r: Rental) => Payment[];
+  rentalReceivedByMonth?: (r: Rental) => ReceivedPeriod[];
   nextPeriodStatus?: (r: Rental, current: Cycle) => NextPeriodStatus | null;
   updateExtensionDue?: (form: DueForm, source: string) => void;
   recordPayment?: (event: { preventDefault: () => void; target: FormLike }, id: string) => void;
@@ -99,6 +102,8 @@ function harness(initialPayments: Payment[] = [], confirmValue = true, currentMo
     functionSource(app, 'monthlyForCycle'),
     functionSource(app, 'rentalMonthForPeriod'),
     functionSource(app, 'paymentRentalAmount'),
+    functionSource(app, 'rentalPaymentsForHistory'),
+    functionSource(app, 'rentalReceivedByMonth'),
     functionSource(app, 'rentalPaidForCycle'),
     functionSource(app, 'nextPeriodStatus'),
     functionSource(app, 'updateExtensionDue'),
@@ -221,6 +226,23 @@ describe('rental extension periods and balances', () => {
 
     expect(app.runtime.rentalMonthForPeriod?.(app.state.rentals[0] as Rental, '2026-11-01', '2026-11-30')).toBe(2);
     expect(app.runtime.rentalMonthForPeriod?.(app.state.rentals[0] as Rental, '2026-12-01', '2026-12-31')).toBeNull();
+  });
+
+  it('shows rent received by month and keeps the original rental period first in history', () => {
+    const first = { ...freshPayment(4000, 4000), id: 'first', date: '2026-10-01', periodFrom: '2026-10-01', periodDue: '2026-10-31' };
+    const secondFirstPeriodPayment = { ...freshPayment(1000, 900), id: 'first-extra', date: '2026-10-12', periodFrom: '2026-10-01', periodDue: '2026-10-31' };
+    const extension = { ...freshPayment(6000, 5500), id: 'extension', date: '2026-11-01', periodFrom: '2026-11-01', periodDue: '2026-11-30' };
+    const app = harness([extension, secondFirstPeriodPayment, first]);
+    const rental = app.state.rentals[0];
+    if (!rental) throw new Error('Expected the test rental');
+
+    expect(app.runtime.rentalReceivedByMonth?.(rental)).toEqual([
+      { from: '2026-10-01', due: '2026-10-31', amount: 4900 },
+      { from: '2026-11-01', due: '2026-11-30', amount: 5500 },
+    ]);
+    expect(app.runtime.rentalPaymentsForHistory?.(rental).map(payment => payment.id)).toEqual([
+      'first', 'first-extra', 'extension',
+    ]);
   });
 
   it('lets the due entry calculate the remaining amount received', () => {

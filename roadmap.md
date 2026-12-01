@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Update rental details with rent received by month, rent-only totals, current-month value/due, and chronological payment history; remove next-period summary lines.
 - [x] Add period-by-period rental payment history with edit/delete controls; verify balances, saved rates, cancellation and repeat payments.
 - [x] Fix rental extensions: show next-period due and status, confirm repeat payments, avoid duplicate month entries, and verify with tests and the live form.
 - [x] Confirm the reported button-handler TypeScript mismatch is not in this project; `src/lib/utils.ts` only contains the class-name helper.
