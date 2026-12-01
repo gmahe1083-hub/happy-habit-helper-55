@@ -1,5 +1,6 @@
 # Roadmap
 - [x] Correct rental extension and check-in period selection so unpaid periods are billed before later periods; verify saved amounts match entered amounts.
+- [ ] Confirm whether the saved Dec 27–Jan 26 ₹8,000 row is the same transaction entered as ₹4,000 before correcting settled history.
 - [x] Update rental details with rent received by month, rent-only totals, current-month value/due, and chronological payment history; remove next-period summary lines.
 - [x] Add period-by-period rental payment history with edit/delete controls; verify balances, saved rates, cancellation and repeat payments.
 - [x] Fix rental extensions: show next-period due and status, confirm repeat payments, avoid duplicate month entries, and verify with tests and the live form.
